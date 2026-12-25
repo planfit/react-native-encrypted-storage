@@ -1,5 +1,7 @@
 package com.emeraldsanto.encryptedstorage;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.facebook.react.bridge.Promise;
@@ -8,6 +10,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import static org.junit.Assert.assertFalse;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -92,5 +95,32 @@ public class RNEncryptedStorageModuleUnitTest {
         Promise promise2 = mock(Promise.class);
         module.getItem("test", promise2);
         verify(promise2).resolve("asd");
+    }
+
+    @Test
+    public void shouldClearWhenAnEntryCannotBeDecrypted() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
+        SharedPreferences filePreferences =
+            context.getSharedPreferences("RN_ENCRYPTED_STORAGE_SHARED_PREF", Context.MODE_PRIVATE);
+
+        module.setItem("test", "asd", mock(Promise.class));
+        filePreferences.edit().putString("unencrypted", "value").commit();
+
+        Promise promise1 = mock(Promise.class);
+        module.clear(promise1);
+        verify(promise1).resolve(null);
+        assertFalse(filePreferences.contains("unencrypted"));
+
+        Promise promise2 = mock(Promise.class);
+        module.getItem("test", promise2);
+        verify(promise2).resolve(null);
+
+        // Values stored after clearing must still be readable by a new instance
+        module.setItem("test", "qwe", mock(Promise.class));
+        ReactApplicationContext mockContext = mock(ReactApplicationContext.class);
+        when(mockContext.getApplicationContext()).thenReturn(context);
+        Promise promise3 = mock(Promise.class);
+        new RNEncryptedStorageModule(mockContext).getItem("test", promise3);
+        verify(promise3).resolve("qwe");
     }
 }

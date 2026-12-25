@@ -15,6 +15,10 @@ public class RNEncryptedStorageModule extends ReactContextBaseJavaModule {
     private static final String NATIVE_MODULE_NAME = "RNEncryptedStorage";
     private static final String SHARED_PREFERENCES_FILENAME = "RN_ENCRYPTED_STORAGE_SHARED_PREF";
 
+    // Entries in which EncryptedSharedPreferences stores its own encryption keys
+    private static final String KEY_KEYSET_NAME = "__androidx_security_crypto_encrypted_prefs_key_keyset__";
+    private static final String VALUE_KEYSET_NAME = "__androidx_security_crypto_encrypted_prefs_value_keyset__";
+
     private SharedPreferences sharedPreferences;
 
     public RNEncryptedStorageModule(ReactApplicationContext context) {
@@ -104,8 +108,27 @@ public class RNEncryptedStorageModule extends ReactContextBaseJavaModule {
             return;
         }
 
-        SharedPreferences.Editor editor = this.sharedPreferences.edit();
-        editor.clear();
+        SharedPreferences.Editor editor;
+
+        if (this.sharedPreferences instanceof EncryptedSharedPreferences) {
+            // EncryptedSharedPreferences decrypts every entry to clear them, so a single unreadable entry
+            // makes it fail. Removes the entries from the underlying file instead, except the encryption keys.
+            SharedPreferences filePreferences = getReactApplicationContext().getApplicationContext()
+                .getSharedPreferences(RNEncryptedStorageModule.SHARED_PREFERENCES_FILENAME, Context.MODE_PRIVATE);
+            editor = filePreferences.edit();
+
+            for (String name : filePreferences.getAll().keySet()) {
+                if (!KEY_KEYSET_NAME.equals(name) && !VALUE_KEYSET_NAME.equals(name)) {
+                    editor.remove(name);
+                }
+            }
+        }
+
+        else {
+            editor = this.sharedPreferences.edit();
+            editor.clear();
+        }
+
         boolean saved = editor.commit();
 
         if (saved) {
