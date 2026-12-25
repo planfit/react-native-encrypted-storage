@@ -83,139 +83,43 @@ RCT_EXPORT_METHOD(setItem:(NSString *)key withValue:(NSString *)value resolver:(
     
     NSString* service = [RNEncryptedStorage getKeychainService];
     
-    NSDictionary* deleteQueryWithService = @{
+    NSDictionary* itemQuery = @{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService : service,
         (__bridge id)kSecAttrAccount : key
     };
-    SecItemDelete((__bridge CFDictionaryRef)deleteQueryWithService);
     
-    NSDictionary* deleteQueryWithoutService = @{
-        (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrAccount : key
-    };
-    SecItemDelete((__bridge CFDictionaryRef)deleteQueryWithoutService);
-    
-    NSDictionary* storeQuery = @{
-        (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService : service,
-        (__bridge id)kSecAttrAccount : key,
+    // Setting the accessibility on update also migrates items stored with another one
+    NSDictionary* valueAttributes = @{
         (__bridge id)kSecValueData : dataFromValue,
-        (__bridge id)kSecAttrAccessible : (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        (__bridge id)kSecAttrAccessible : (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     };
     
-    OSStatus insertStatus = SecItemAdd((__bridge CFDictionaryRef)storeQuery, nil);
+    // Updates in place, so the previous value is kept if the operation fails
+    OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)itemQuery, (__bridge CFDictionaryRef)valueAttributes);
     
-    if (insertStatus == noErr) {
+    if (status == errSecItemNotFound) {
+        NSMutableDictionary* storeQuery = [itemQuery mutableCopy];
+        [storeQuery addEntriesFromDictionary:valueAttributes];
+        status = SecItemAdd((__bridge CFDictionaryRef)storeQuery, NULL);
+    }
+    
+    if (status == errSecSuccess) {
+        // Versions before 4.0.6 stored items without a service. Removes that copy once the new value is saved
+        NSDictionary* itemWithoutServiceQuery = @{
+            (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
+            (__bridge id)kSecAttrService : @"",
+            (__bridge id)kSecAttrAccount : key
+        };
+        SecItemDelete((__bridge CFDictionaryRef)itemWithoutServiceQuery);
+        
         resolve(value);
     }
+    
     else {
-        NSDictionary* updateQueryWithService = @{
-            (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-            (__bridge id)kSecAttrService : service,
-            (__bridge id)kSecAttrAccount : key
-        };
-        
-        NSDictionary* updateQueryWithoutService = @{
-            (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-            (__bridge id)kSecAttrAccount : key
-        };
-        
-        NSDictionary* updateAttributes = @{
-            (__bridge id)kSecValueData : dataFromValue
-        };
-        
-        NSDictionary* storeQueryNoAccessible = @{
-            (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-            (__bridge id)kSecAttrService : service,
-            (__bridge id)kSecAttrAccount : key,
-            (__bridge id)kSecValueData : dataFromValue
-        };
-        
-        if (insertStatus == errSecInteractionNotAllowed) {
-            SecItemDelete((__bridge CFDictionaryRef)deleteQueryWithService);
-            SecItemDelete((__bridge CFDictionaryRef)deleteQueryWithoutService);
-            
-            insertStatus = SecItemAdd((__bridge CFDictionaryRef)storeQueryNoAccessible, nil);
-            if (insertStatus == noErr) {
-                resolve(value);
-                return;
-            }
-            
-            if (insertStatus == errSecDuplicateItem) {
-                OSStatus updateStatus = SecItemUpdate((__bridge CFDictionaryRef)updateQueryWithService, (__bridge CFDictionaryRef)updateAttributes);
-                if (updateStatus == noErr) {
-                    resolve(value);
-                    return;
-                }
-                if (updateStatus == errSecItemNotFound) {
-                    updateStatus = SecItemUpdate((__bridge CFDictionaryRef)updateQueryWithoutService, (__bridge CFDictionaryRef)updateAttributes);
-                    if (updateStatus == noErr) {
-                        resolve(value);
-                        return;
-                    }
-                }
-            }
-        }
-        
-        if (insertStatus == errSecDuplicateItem) {
-            OSStatus updateStatus = SecItemUpdate((__bridge CFDictionaryRef)updateQueryWithService, (__bridge CFDictionaryRef)updateAttributes);
-            
-            if (updateStatus == noErr) {
-                resolve(value);
-                return;
-            }
-            
-            if (updateStatus == errSecItemNotFound) {
-                updateStatus = SecItemUpdate((__bridge CFDictionaryRef)updateQueryWithoutService, (__bridge CFDictionaryRef)updateAttributes);
-                
-                if (updateStatus == noErr) {
-                    resolve(value);
-                    return;
-                }
-            }
-            
-            if (updateStatus != noErr) {
-                SecItemDelete((__bridge CFDictionaryRef)updateQueryWithService);
-                SecItemDelete((__bridge CFDictionaryRef)updateQueryWithoutService);
-                
-                insertStatus = SecItemAdd((__bridge CFDictionaryRef)storeQuery, nil);
-                if (insertStatus == noErr) {
-                    resolve(value);
-                    return;
-                }
-                
-                if (insertStatus == errSecInteractionNotAllowed || insertStatus == errSecDuplicateItem) {
-                    insertStatus = SecItemAdd((__bridge CFDictionaryRef)storeQueryNoAccessible, nil);
-                    if (insertStatus == noErr) {
-                        resolve(value);
-                        return;
-                    }
-                    
-                    if (insertStatus == errSecDuplicateItem) {
-                        updateStatus = SecItemUpdate((__bridge CFDictionaryRef)updateQueryWithService, (__bridge CFDictionaryRef)updateAttributes);
-                        if (updateStatus == noErr) {
-                            resolve(value);
-                            return;
-                        }
-                        if (updateStatus == errSecItemNotFound) {
-                            updateStatus = SecItemUpdate((__bridge CFDictionaryRef)updateQueryWithoutService, (__bridge CFDictionaryRef)updateAttributes);
-                            if (updateStatus == noErr) {
-                                resolve(value);
-                                return;
-                            }
-                        }
-                        insertStatus = updateStatus;
-                    }
-                }
-            } else {
-                insertStatus = updateStatus;
-            }
-        }
-        
-        NSString* errorDescription = [self getKeychainErrorDescription:insertStatus];
+        NSString* errorDescription = [self getKeychainErrorDescription:status];
         NSError* error = [NSError errorWithDomain:[[NSBundle mainBundle] bundleIdentifier] 
-                                             code:insertStatus 
+                                             code:status 
                                          userInfo:@{NSLocalizedDescriptionKey: errorDescription}];
         rejectPromise(@"An error occured while saving value", error, reject);
     }
@@ -284,20 +188,24 @@ RCT_EXPORT_METHOD(removeItem:(NSString *)key resolver:(RCTPromiseResolveBlock)re
 
 RCT_EXPORT_METHOD(clear:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 {
-    NSArray *secItemClasses = @[
-        (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecClassInternetPassword,
-        (__bridge id)kSecClassCertificate,
-        (__bridge id)kSecClassKey,
-        (__bridge id)kSecClassIdentity
-    ];
+    // Only deletes the items stored by this module, other Keychain items of the app are kept
+    NSDictionary* clearQuery = @{
+        (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService : [RNEncryptedStorage getKeychainService]
+    };
     
-    // Maps through all Keychain classes and deletes all items that match
-    for (id secItemClass in secItemClasses) {
-        NSDictionary *spec = @{(__bridge id)kSecClass: secItemClass};
-        SecItemDelete((__bridge CFDictionaryRef)spec);
+    OSStatus clearStatus = SecItemDelete((__bridge CFDictionaryRef)clearQuery);
+    
+    if (clearStatus == errSecSuccess || clearStatus == errSecItemNotFound) {
+        resolve(nil);
     }
     
-    resolve(nil);
+    else {
+        NSString* errorDescription = [self getKeychainErrorDescription:clearStatus];
+        NSError* error = [NSError errorWithDomain:[[NSBundle mainBundle] bundleIdentifier] 
+                                             code:clearStatus 
+                                         userInfo:@{NSLocalizedDescriptionKey: errorDescription}];
+        rejectPromise(@"An error occured while clearing values", error, reject);
+    }
 }
 @end

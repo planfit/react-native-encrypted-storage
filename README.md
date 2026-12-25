@@ -132,6 +132,12 @@ async function removeUserSession() {
 }
 ```
 
+## Note regarding `Keychain` items
+
+On iOS, values are stored as generic password items with the `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` accessibility: they can be read and written while the device is locked, once it has been unlocked after a restart, and they are not migrated to another device. Values stored by a previous version get this accessibility the next time they are set.
+
+`clear` only deletes the items stored under the service used by this module (the bundle identifier of your app). Other `Keychain` items of your app are kept.
+
 ## Note regarding `Keychain` persistence
 
 You'll notice that the iOS `Keychain` is not cleared when your app is uninstalled, this is the expected behaviour. However, if you do want to achieve a different behaviour, you can use the below snippet to clear the `Keychain` on the first launch of your app.
