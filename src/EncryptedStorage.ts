@@ -31,9 +31,9 @@ export default class EncryptedStorage {
     cb?: StorageErrorCallback
   ): void | Promise<void> {
     if (cb) {
-      RNEncryptedStorage.setItem(key, value)
-        .then(() => cb())
-        .catch(cb);
+      // Two-argument then (all methods): an error thrown by cb must not
+      // call cb a second time.
+      RNEncryptedStorage.setItem(key, value).then(() => cb(), cb);
       return;
     }
 
@@ -57,13 +57,17 @@ export default class EncryptedStorage {
     cb?: StorageValueCallback
   ): void | Promise<string | null> {
     if (cb) {
-      RNEncryptedStorage.getItem(key)
-        .then((value: string | null) => cb(undefined, value ?? undefined))
-        .catch(cb);
+      RNEncryptedStorage.getItem(key).then(
+        (value: string | null) => cb(undefined, value ?? undefined),
+        cb
+      );
       return;
     }
 
-    return RNEncryptedStorage.getItem(key);
+    // iOS resolves undefined for a missing value.
+    return RNEncryptedStorage.getItem(key).then(
+      (value: string | null | undefined) => value ?? null
+    );
   }
 
   /**
@@ -83,9 +87,7 @@ export default class EncryptedStorage {
     cb?: StorageErrorCallback
   ): void | Promise<void> {
     if (cb) {
-      RNEncryptedStorage.removeItem(key)
-        .then(() => cb())
-        .catch(cb);
+      RNEncryptedStorage.removeItem(key).then(() => cb(), cb);
       return;
     }
 
@@ -104,9 +106,7 @@ export default class EncryptedStorage {
   static clear(cb: StorageErrorCallback): void;
   static clear(cb?: StorageErrorCallback): void | Promise<void> {
     if (cb) {
-      RNEncryptedStorage.clear()
-        .then(() => cb())
-        .catch(cb);
+      RNEncryptedStorage.clear().then(() => cb(), cb);
       return;
     }
 
